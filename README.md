@@ -95,6 +95,7 @@ yinglong/
 1. **准备密钥与固件**
    - 密钥：`prod.keys`（放入引擎的 `user/keys` 或通过设置导入）
    - 固件：通过设置导入 NAND 目录
+   - 下载地址：https://github.com/SLD-GCB/ryujinx/releases
 2. **添加游戏目录**：游戏库 → 右上角「添加游戏目录」
 3. **刷新**：识别游戏、封面、更新、DLC 与补丁
 4. **配置手柄**：输入页绑定按键并保存
