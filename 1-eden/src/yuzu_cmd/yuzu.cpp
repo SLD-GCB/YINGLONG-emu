@@ -612,6 +612,9 @@ extern "C" SDL_AppResult SDL_AppIterate(void *appstate) {
     if (!state->emu_window->IsOpen()) {
         return SDL_APP_SUCCESS;
     }
+#ifdef _WIN32
+    Yinglong::PollHostPause(state->system);
+#endif
     const std::size_t program_index = state->pending_program_index.exchange(
         SdlState::kNoPendingProgram, std::memory_order_acq_rel);
     if (program_index != SdlState::kNoPendingProgram && !ReloadProgram(state, program_index)) {

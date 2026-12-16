@@ -51,6 +51,7 @@ HWND g_parent = nullptr;
 HWND g_child = nullptr;
 HANDLE g_process = nullptr;
 bool g_paused = false;
+bool g_pause_native = false;
 DWORD g_pid = 0;
 HANDLE g_keyboard_map = nullptr;
 HANDLE g_keyboard_event = nullptr;
@@ -417,6 +418,7 @@ void ReleaseProcess() {
         g_process = nullptr;
     }
     g_paused = false;
+    g_pause_native = false;
     g_pid = 0;
     ReleaseKeyboardBridge();
 }
@@ -445,6 +447,33 @@ bool SetEnginePaused(bool paused) {
     if (g_paused == paused) {
         return true;
     }
+
+    auto* shared = g_keyboard_view != nullptr
+                       ? static_cast<Yinglong::SwkbdIpc::Shared*>(g_keyboard_view)
+                       : nullptr;
+
+    // Prefer the engine's native pause over suspending the whole process; OS
+    // suspension can leave timing and device threads unable to resume after a
+    // long pause.
+    if (paused) {
+        if (shared != nullptr &&
+            InterlockedCompareExchange(&shared->pause_supported, 0, 0) != 0) {
+            InterlockedExchange(&shared->pause_request, 1);
+            g_paused = true;
+            g_pause_native = true;
+            return true;
+        }
+    } else if (g_pause_native) {
+        if (shared == nullptr) {
+            HostFail("native pause bridge is unavailable");
+            return false;
+        }
+        InterlockedExchange(&shared->pause_request, 0);
+        g_paused = false;
+        g_pause_native = false;
+        return true;
+    }
+
     const char* name = paused ? "NtSuspendProcess" : "NtResumeProcess";
     const auto control = ResolveNtProcessControl(name);
     if (control == nullptr) {
@@ -457,6 +486,7 @@ bool SetEnginePaused(bool paused) {
         return false;
     }
     g_paused = paused;
+    g_pause_native = false;
     return true;
 }
 
@@ -464,10 +494,23 @@ void ResumeEngineForShutdown() {
     if (g_process == nullptr || !g_paused) {
         return;
     }
-    if (const auto resume = ResolveNtProcessControl("NtResumeProcess")) {
+    if (g_pause_native) {
+        if (g_keyboard_view != nullptr) {
+            auto* shared = static_cast<Yinglong::SwkbdIpc::Shared*>(g_keyboard_view);
+            InterlockedExchange(&shared->pause_request, 0);
+            for (int i = 0; i < 250; ++i) {
+                MemoryBarrier();
+                if (InterlockedCompareExchange(&shared->pause_ack, 0, 0) == 0) {
+                    break;
+                }
+                Sleep(2);
+            }
+        }
+    } else if (const auto resume = ResolveNtProcessControl("NtResumeProcess")) {
         (void)resume(g_process);
     }
     g_paused = false;
+    g_pause_native = false;
 }
 
 void RunHiddenCommand(const std::wstring& command) {
@@ -1731,7 +1774,7 @@ EDEN_EXPORT int32_t eden_pause_game(void) {
         LogLaunchLine("pause: failed: " + g_error);
         return -1;
     }
-    LogLaunchLine("pause: engine suspended");
+    LogLaunchLine("pause: engine pause requested");
     return 0;
 }
 
@@ -1746,7 +1789,7 @@ EDEN_EXPORT int32_t eden_resume_game(void) {
         LogLaunchLine("resume: failed: " + g_error);
         return -1;
     }
-    LogLaunchLine("resume: engine resumed");
+    LogLaunchLine("resume: engine resume requested");
     return 0;
 }
 

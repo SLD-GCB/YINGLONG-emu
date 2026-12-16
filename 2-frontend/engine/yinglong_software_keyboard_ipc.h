@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Shared memory layout between eden-cli (software keyboard applet) and
-// eden_host (Flutter bridge). Both sides are built from this same header.
+// Shared memory layout for the host channel (software keyboard and pause
+// control) between eden-cli and eden_host. Both sides use this same header.
 
 #pragma once
 
@@ -26,6 +26,11 @@ struct Shared {
     wchar_t guide[512];
     wchar_t initial_text[512];
     wchar_t result_text[512];
+    // Host-driven engine pause. The engine applies pause_request through
+    // Core::System::Pause()/Run() and records the applied value in pause_ack.
+    volatile long pause_request;
+    volatile long pause_ack;
+    volatile long pause_supported;
 };
 
 } // namespace Yinglong::SwkbdIpc

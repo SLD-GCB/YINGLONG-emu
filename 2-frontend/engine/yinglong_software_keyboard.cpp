@@ -190,6 +190,12 @@ private:
 
 namespace Yinglong {
 
+namespace {
+
+Yinglong::SwkbdIpc::Shared* g_host_shared = nullptr;
+
+} // namespace
+
 void RegisterSoftwareKeyboard(Core::System& system) {
     wchar_t map_name[512]{};
     wchar_t event_name[512]{};
@@ -217,10 +223,45 @@ void RegisterSoftwareKeyboard(Core::System& system) {
         return;
     }
 
+    auto* shared = static_cast<Yinglong::SwkbdIpc::Shared*>(view);
+    g_host_shared = shared;
+    InterlockedExchange(&shared->pause_request, 0);
+    InterlockedExchange(&shared->pause_ack, 0);
+    MemoryBarrier();
+    InterlockedExchange(&shared->pause_supported, 1);
+
     Service::AM::Frontend::FrontendAppletSet set;
     set.software_keyboard =
         std::make_unique<YinglongSoftwareKeyboard>(map, view, event);
     system.SetFrontendAppletSet(std::move(set));
+}
+
+void PollHostPause(Core::System& system) {
+    auto* shared = g_host_shared;
+    if (shared == nullptr || !system.IsPoweredOn()) {
+        return;
+    }
+
+    const LONG requested = InterlockedCompareExchange(&shared->pause_request, 0, 0);
+    const LONG acknowledged = InterlockedCompareExchange(&shared->pause_ack, 0, 0);
+    if (requested == acknowledged) {
+        // Internal work can briefly resume the system while the host holds a
+        // pause request; keep the host-driven pause authoritative.
+        if (requested != 0 && !system.IsPaused()) {
+            system.Pause();
+        }
+        return;
+    }
+
+    const bool pause = requested != 0;
+    if (pause != system.IsPaused()) {
+        if (pause) {
+            system.Pause();
+        } else {
+            system.Run();
+        }
+    }
+    InterlockedExchange(&shared->pause_ack, pause ? 1 : 0);
 }
 
 } // namespace Yinglong
