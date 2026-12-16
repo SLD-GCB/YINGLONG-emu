@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 //
 // eden_host ABI: the C surface the Flutter frontend talks to on Windows.
 //
@@ -52,6 +52,14 @@ EDEN_API int32_t eden_hide_game(void);
 EDEN_API int32_t eden_show_game(void);
 EDEN_API int32_t eden_game_running(void);
 EDEN_API int32_t eden_get_fps(void);
+// Freeze/unfreeze emulation without closing the game.
+EDEN_API int32_t eden_pause_game(void);
+EDEN_API int32_t eden_resume_game(void);
+// 1 while the engine is paused by eden_pause_game, 0 otherwise.
+EDEN_API int32_t eden_game_paused(void);
+// Software keyboard bridge used by the engine's swkbd applet.
+EDEN_API char* eden_keyboard_poll(void);
+EDEN_API int32_t eden_keyboard_submit(uint32_t request_id, const char* text, int32_t result);
 
 // Ask the engine to close, then terminate it if it does not exit in time.
 EDEN_API int32_t eden_stop_game(void);

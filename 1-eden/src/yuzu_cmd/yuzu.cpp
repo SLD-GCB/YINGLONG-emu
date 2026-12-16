@@ -66,6 +66,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include "common/windows/timer_resolution.h"
+#include "yinglong_software_keyboard.h"
 #endif
 
 #ifdef _WIN32
@@ -412,6 +413,9 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
 
     state->game_path = lp.filepath;
     state->system.Initialize();
+#ifdef _WIN32
+    Yinglong::RegisterSoftwareKeyboard(state->system);
+#endif
     state->system.RegisterExecuteProgramCallback([state](std::size_t program_index) {
         state->pending_program_index.store(program_index, std::memory_order_release);
     });
@@ -635,4 +639,3 @@ extern "C" void SDL_AppQuit(void *appstate, SDL_AppResult result) {
 
 #define VMA_IMPLEMENTATION
 #include "video_core/vulkan_common/vma.h"
-

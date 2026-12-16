@@ -27,6 +27,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <regex>
@@ -34,6 +35,8 @@
 #include <chrono>
 #include <thread>
 #include <vector>
+
+#include "yinglong_software_keyboard_ipc.h"
 
 namespace fs = std::filesystem;
 
@@ -47,7 +50,11 @@ std::string g_error;
 HWND g_parent = nullptr;
 HWND g_child = nullptr;
 HANDLE g_process = nullptr;
+bool g_paused = false;
 DWORD g_pid = 0;
+HANDLE g_keyboard_map = nullptr;
+HANDLE g_keyboard_event = nullptr;
+void* g_keyboard_view = nullptr;
 std::wstring g_engine;
 std::wstring g_config;
 std::wstring g_profile;
@@ -114,6 +121,62 @@ std::string LastSystemError() {
         message.pop_back();
     }
     return message.empty() ? ("error " + std::to_string(code)) : message;
+}
+
+void ReleaseKeyboardBridge() {
+    if (g_keyboard_view != nullptr) {
+        UnmapViewOfFile(g_keyboard_view);
+        g_keyboard_view = nullptr;
+    }
+    if (g_keyboard_map != nullptr) {
+        CloseHandle(g_keyboard_map);
+        g_keyboard_map = nullptr;
+    }
+    if (g_keyboard_event != nullptr) {
+        CloseHandle(g_keyboard_event);
+        g_keyboard_event = nullptr;
+    }
+    SetEnvironmentVariableW(Yinglong::SwkbdIpc::kMapEnvironment, nullptr);
+    SetEnvironmentVariableW(Yinglong::SwkbdIpc::kResponseEventEnvironment, nullptr);
+}
+
+bool CreateKeyboardBridge() {
+    ReleaseKeyboardBridge();
+    static unsigned long sequence = 0;
+    const std::wstring base = L"Local\\YinglongSwkbd-" +
+                              std::to_wstring(GetCurrentProcessId()) + L"-" +
+                              std::to_wstring(GetTickCount64()) + L"-" +
+                              std::to_wstring(++sequence);
+    const std::wstring map_name = base + L"-map";
+    const std::wstring event_name = base + L"-event";
+
+    g_keyboard_map = CreateFileMappingW(
+        INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
+        sizeof(Yinglong::SwkbdIpc::Shared), map_name.c_str());
+    if (g_keyboard_map == nullptr) {
+        HostFail("CreateFileMapping failed: " + LastSystemError());
+        return false;
+    }
+    g_keyboard_view = MapViewOfFile(g_keyboard_map, FILE_MAP_ALL_ACCESS, 0, 0,
+                                    sizeof(Yinglong::SwkbdIpc::Shared));
+    if (g_keyboard_view == nullptr) {
+        HostFail("MapViewOfFile failed: " + LastSystemError());
+        ReleaseKeyboardBridge();
+        return false;
+    }
+    std::memset(g_keyboard_view, 0, sizeof(Yinglong::SwkbdIpc::Shared));
+
+    g_keyboard_event = CreateEventW(nullptr, FALSE, FALSE, event_name.c_str());
+    if (g_keyboard_event == nullptr) {
+        HostFail("CreateEvent failed: " + LastSystemError());
+        ReleaseKeyboardBridge();
+        return false;
+    }
+
+    SetEnvironmentVariableW(Yinglong::SwkbdIpc::kMapEnvironment, map_name.c_str());
+    SetEnvironmentVariableW(Yinglong::SwkbdIpc::kResponseEventEnvironment,
+                            event_name.c_str());
+    return true;
 }
 
 std::string JsonEscape(const std::string& text) {
@@ -353,7 +416,58 @@ void ReleaseProcess() {
         CloseHandle(g_process);
         g_process = nullptr;
     }
+    g_paused = false;
     g_pid = 0;
+    ReleaseKeyboardBridge();
+}
+
+using NtProcessControlFn = LONG(NTAPI*)(HANDLE);
+
+NtProcessControlFn ResolveNtProcessControl(const char* name) {
+    static HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    if (ntdll == nullptr) {
+        return nullptr;
+    }
+    return reinterpret_cast<NtProcessControlFn>(GetProcAddress(ntdll, name));
+}
+
+std::string ProcessControlError(const char* name, LONG status) {
+    char code[16]{};
+    std::snprintf(code, sizeof(code), "%08lX", static_cast<unsigned long>(status));
+    return std::string{name} + " failed: 0x" + code;
+}
+
+bool SetEnginePaused(bool paused) {
+    if (g_process == nullptr) {
+        HostFail("game is not running");
+        return false;
+    }
+    if (g_paused == paused) {
+        return true;
+    }
+    const char* name = paused ? "NtSuspendProcess" : "NtResumeProcess";
+    const auto control = ResolveNtProcessControl(name);
+    if (control == nullptr) {
+        HostFail(std::string{name} + " is unavailable");
+        return false;
+    }
+    const LONG status = control(g_process);
+    if (status < 0) {
+        HostFail(ProcessControlError(name, status));
+        return false;
+    }
+    g_paused = paused;
+    return true;
+}
+
+void ResumeEngineForShutdown() {
+    if (g_process == nullptr || !g_paused) {
+        return;
+    }
+    if (const auto resume = ResolveNtProcessControl("NtResumeProcess")) {
+        (void)resume(g_process);
+    }
+    g_paused = false;
 }
 
 void RunHiddenCommand(const std::wstring& command) {
@@ -479,11 +593,20 @@ bool SpawnEngine(const std::wstring& game) {
         }
     }
 
+    if (!CreateKeyboardBridge()) {
+        return false;
+    }
+
     const std::wstring working_dir = fs::path(g_engine).parent_path().wstring();
-    if (!CreateProcessW(nullptr, mutable_command.data(), nullptr, nullptr, FALSE,
-                        CREATE_UNICODE_ENVIRONMENT, nullptr,
-                        working_dir.empty() ? nullptr : working_dir.c_str(), &startup, &info)) {
-        HostFail("CreateProcess failed: " + LastSystemError());
+    const BOOL created = CreateProcessW(
+        nullptr, mutable_command.data(), nullptr, nullptr, FALSE, CREATE_UNICODE_ENVIRONMENT,
+        nullptr, working_dir.empty() ? nullptr : working_dir.c_str(), &startup, &info);
+    const std::string spawn_error = created ? std::string{} : LastSystemError();
+    SetEnvironmentVariableW(Yinglong::SwkbdIpc::kMapEnvironment, nullptr);
+    SetEnvironmentVariableW(Yinglong::SwkbdIpc::kResponseEventEnvironment, nullptr);
+    if (!created) {
+        HostFail("CreateProcess failed: " + spawn_error);
+        ReleaseKeyboardBridge();
         return false;
     }
 
@@ -494,6 +617,7 @@ bool SpawnEngine(const std::wstring& game) {
 }
 
 void KillEngine() {
+    ResumeEngineForShutdown();
     if (g_process != nullptr) {
         if (WaitForSingleObject(g_process, 5000) == WAIT_TIMEOUT) {
             TerminateProcess(g_process, 0);
@@ -1464,6 +1588,20 @@ std::string WindowClassOf(HWND hwnd) {
     return WideToUtf8(name);
 }
 
+void FocusEngineWindow() {
+    if (g_child == nullptr || !IsWindow(g_child)) {
+        return;
+    }
+    const DWORD target_thread = GetWindowThreadProcessId(g_child, nullptr);
+    const DWORD current_thread = GetCurrentThreadId();
+    const bool attached = target_thread != 0 && target_thread != current_thread &&
+                          AttachThreadInput(current_thread, target_thread, TRUE) != FALSE;
+    SetFocus(g_child);
+    if (attached) {
+        AttachThreadInput(current_thread, target_thread, FALSE);
+    }
+}
+
 EDEN_EXPORT int32_t eden_launch_embedded(const char* game_path) {
     std::lock_guard lock{g_mutex};
     if (g_parent == nullptr) {
@@ -1515,7 +1653,7 @@ EDEN_EXPORT int32_t eden_show_game(void) {
     std::lock_guard lock{g_mutex};
     if (g_child != nullptr && IsWindow(g_child)) {
         ShowWindow(g_child, SW_SHOW);
-        SetFocus(g_child);
+        FocusEngineWindow();
     }
     return 0;
 }
@@ -1524,6 +1662,9 @@ EDEN_EXPORT int32_t eden_game_rect(int32_t x, int32_t y, int32_t width, int32_t 
     std::lock_guard lock{g_mutex};
     g_rect = RECT{x, y, x + std::max<int32_t>(1, width), y + std::max<int32_t>(1, height)};
 
+    if (g_paused) {
+        return 0;
+    }
     if (g_child == nullptr || !IsWindow(g_child)) {
         return 0;
     }
@@ -1542,6 +1683,9 @@ EDEN_EXPORT int32_t eden_game_running(void) {
 EDEN_EXPORT int32_t eden_get_fps(void) {
     std::lock_guard lock{g_mutex};
     if (!ProcessAlive()) {
+        return 0;
+    }
+    if (g_paused) {
         return 0;
     }
     HWND hwnd = IsWindow(g_child) ? g_child : nullptr;
@@ -1568,10 +1712,132 @@ EDEN_EXPORT int32_t eden_get_fps(void) {
 
 EDEN_EXPORT int32_t eden_stop_game(void) {
     std::lock_guard lock{g_mutex};
+    ResumeEngineForShutdown();
     if (g_child != nullptr && IsWindow(g_child)) {
         PostMessageW(g_child, WM_CLOSE, 0, 0);
     }
     KillEngine();
+    return 0;
+}
+
+EDEN_EXPORT int32_t eden_pause_game(void) {
+    std::lock_guard lock{g_mutex};
+    if (!ProcessAlive()) {
+        HostFail("game is not running");
+        LogLaunchLine("pause: game is not running");
+        return -1;
+    }
+    if (!SetEnginePaused(true)) {
+        LogLaunchLine("pause: failed: " + g_error);
+        return -1;
+    }
+    LogLaunchLine("pause: engine suspended");
+    return 0;
+}
+
+EDEN_EXPORT int32_t eden_resume_game(void) {
+    std::lock_guard lock{g_mutex};
+    if (!ProcessAlive()) {
+        HostFail("game is not running");
+        LogLaunchLine("resume: game is not running");
+        return -1;
+    }
+    if (!SetEnginePaused(false)) {
+        LogLaunchLine("resume: failed: " + g_error);
+        return -1;
+    }
+    LogLaunchLine("resume: engine resumed");
+    return 0;
+}
+
+EDEN_EXPORT int32_t eden_game_paused(void) {
+    std::lock_guard lock{g_mutex};
+    if (!ProcessAlive()) {
+        return 0;
+    }
+    return g_paused ? 1 : 0;
+}
+
+EDEN_EXPORT char* eden_keyboard_poll(void) {
+    std::lock_guard lock{g_mutex};
+    if (!ProcessAlive() || g_keyboard_view == nullptr) {
+        return nullptr;
+    }
+    auto* shared = static_cast<Yinglong::SwkbdIpc::Shared*>(g_keyboard_view);
+    const LONG request_id = InterlockedCompareExchange(&shared->request_id, 0, 0);
+    const LONG response_id = InterlockedCompareExchange(&shared->response_id, 0, 0);
+    if (request_id == 0 || request_id <= response_id) {
+        return nullptr;
+    }
+
+    MemoryBarrier();
+    const auto field_text = [](const wchar_t* text, std::size_t capacity) {
+        std::size_t length = 0;
+        while (length < capacity && text[length] != L'\0') {
+            ++length;
+        }
+        return WideToUtf8(std::wstring(text, length));
+    };
+
+    std::string out;
+    out.reserve(1024);
+    out += "{\"id\":";
+    out += std::to_string(request_id);
+    out += ",\"kind\":";
+    out += std::to_string(shared->kind);
+    out += ",\"maxLength\":";
+    out += std::to_string(shared->max_length);
+    out += ",\"minLength\":";
+    out += std::to_string(shared->min_length);
+    out += ",\"type\":";
+    out += std::to_string(shared->swkbd_type);
+    out += ",\"password\":";
+    out += shared->password != 0 ? "true" : "false";
+    out += ",\"disableCancel\":";
+    out += shared->disable_cancel != 0 ? "true" : "false";
+    out += ",\"initial\":\"";
+    out += JsonEscape(field_text(shared->initial_text,
+                                 sizeof(shared->initial_text) / sizeof(wchar_t)));
+    out += "\",\"title\":\"";
+    out += JsonEscape(field_text(shared->title, sizeof(shared->title) / sizeof(wchar_t)));
+    out += "\",\"guide\":\"";
+    out += JsonEscape(field_text(shared->guide, sizeof(shared->guide) / sizeof(wchar_t)));
+    out += "\"}";
+    return Duplicate(out);
+}
+
+EDEN_EXPORT int32_t eden_keyboard_submit(uint32_t request_id, const char* text,
+                                         int32_t result) {
+    std::lock_guard lock{g_mutex};
+    if (!ProcessAlive()) {
+        HostFail("game is not running");
+        return -1;
+    }
+    if (g_keyboard_view == nullptr || g_keyboard_event == nullptr) {
+        HostFail("software keyboard bridge is unavailable");
+        return -1;
+    }
+    auto* shared = static_cast<Yinglong::SwkbdIpc::Shared*>(g_keyboard_view);
+    const LONG pending_id = InterlockedCompareExchange(&shared->request_id, 0, 0);
+    const LONG answered_id = InterlockedCompareExchange(&shared->response_id, 0, 0);
+    if (pending_id <= 0 || pending_id != static_cast<LONG>(request_id) ||
+        answered_id >= pending_id) {
+        HostFail("software keyboard request is no longer pending");
+        return -1;
+    }
+
+    const std::wstring wide_text = text != nullptr ? Utf8ToWide(text) : std::wstring{};
+    const std::size_t count =
+        std::min(wide_text.size(), std::size(shared->result_text) - 1);
+    std::copy_n(wide_text.data(), count, shared->result_text);
+    shared->result_text[count] = L'\0';
+    shared->result = result == 0 ? 0U : 1U;
+    MemoryBarrier();
+    InterlockedExchange(&shared->response_id, static_cast<LONG>(request_id));
+    if (!SetEvent(g_keyboard_event)) {
+        HostFail("SetEvent failed: " + LastSystemError());
+        return -1;
+    }
     return 0;
 }
 
@@ -2091,5 +2357,3 @@ EDEN_EXPORT void ruzu_free_string(char* text) {
 EDEN_EXPORT const char* ruzu_ffi_version(void) {
     return eden_ffi_version();
 }
-
-

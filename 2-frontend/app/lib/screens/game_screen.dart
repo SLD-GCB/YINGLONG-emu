@@ -10,6 +10,7 @@ import '../services/cheat_store.dart';
 import '../services/engine_input_service.dart';
 import '../services/profile_store.dart';
 import '../theme/app_theme.dart';
+import '../widgets/game_text_input_dialog.dart';
 
 /// 单窗口游戏页：菜单/状态栏由 Flutter 画，引擎窗口作为子窗口嵌入中间的
 /// 游戏区域。子窗口始终盖在 Flutter 之上，所以游戏区域里不要再叠交互控件。
@@ -31,6 +32,9 @@ class _GameScreenState extends State<GameScreen>
   bool _starting = false;
   bool _showLaunchOverlay = true;
   int _fps = 0;
+  bool _paused = false;
+  bool _gameWindowShown = false;
+  bool _keyboardDialogOpen = false;
   Color _accentColor = AppTheme.accent;
   late final AnimationController _launchAnim;
   DateTime _lastRectSync = DateTime.fromMillisecondsSinceEpoch(0);
@@ -109,6 +113,9 @@ class _GameScreenState extends State<GameScreen>
       _starting = true;
       _showLaunchOverlay = true;
       _error = null;
+      _paused = false;
+      _gameWindowShown = false;
+      _keyboardDialogOpen = false;
     });
 
     final profile = ProfileStore.instance.selected;
@@ -138,6 +145,18 @@ class _GameScreenState extends State<GameScreen>
         _leave();
         return;
       }
+      final paused = EdenFfi.instance.gamePaused();
+      if (paused != _paused) {
+        if (!mounted) return;
+        setState(() {
+          _paused = paused;
+          if (paused) _fps = 0;
+        });
+      }
+      if (_paused) {
+        return;
+      }
+      _pollKeyboardRequest();
       final fps = EdenFfi.instance.getFps();
       if (fps != _fps && mounted) {
         setState(() => _fps = fps);
@@ -167,6 +186,9 @@ class _GameScreenState extends State<GameScreen>
         Future<void>.delayed(const Duration(milliseconds: 600), () {
           if (mounted && _running) {
             EdenFfi.instance.showGame();
+            if (mounted) {
+              setState(() => _gameWindowShown = true);
+            }
           }
         });
       }
@@ -180,12 +202,15 @@ class _GameScreenState extends State<GameScreen>
       _running = false;
       _starting = false;
       _showLaunchOverlay = false;
+      _paused = false;
+      _gameWindowShown = false;
+      _keyboardDialogOpen = false;
     });
   }
 
   /// 把 Flutter 逻辑坐标换算成父窗口客户区的物理像素。
   void _syncRect({bool force = false}) {
-    if (!mounted || !_running) return;
+    if (!mounted || !_running || _paused) return;
     final now = DateTime.now();
     if (!force && now.difference(_lastRectSync).inMilliseconds < 100) return;
 
@@ -223,8 +248,85 @@ class _GameScreenState extends State<GameScreen>
     setState(() {
       _running = false;
       _error = null;
+      _paused = false;
+      _gameWindowShown = false;
+      _fps = 0;
+      _keyboardDialogOpen = false;
     });
     _launch();
+  }
+
+  void _togglePause() {
+    if (!_running || !EdenFfi.instance.supportsPause) {
+      return;
+    }
+    final next = !_paused;
+    final ok = next ? EdenFfi.instance.pauseGame() : EdenFfi.instance.resumeGame();
+    if (!ok) {
+      final reason = EdenFfi.instance.lastError();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${next ? '暂停' : '继续'}模拟失败${reason.isEmpty ? '' : '：$reason'}'),
+          duration: const Duration(seconds: 3),
+        ),
+      );
+      return;
+    }
+    setState(() {
+      _paused = next;
+      if (next) _fps = 0;
+    });
+    if (!next) {
+      Future<void>.delayed(const Duration(milliseconds: 150), () {
+        if (mounted && _running && !_paused && _gameWindowShown) {
+          EdenFfi.instance.showGame();
+        }
+      });
+    }
+  }
+
+  void _pollKeyboardRequest() {
+    if (_keyboardDialogOpen || !EdenFfi.instance.supportsKeyboard) {
+      return;
+    }
+    final request = EdenFfi.instance.keyboardPoll();
+    if (request == null) {
+      return;
+    }
+    final id = (request['id'] as num?)?.toInt() ?? 0;
+    if (id <= 0) {
+      return;
+    }
+    _keyboardDialogOpen = true;
+    _showKeyboardRequest(id, request);
+  }
+
+  Future<void> _showKeyboardRequest(int id, Map<String, dynamic> request) async {
+    final wasShown = _gameWindowShown;
+    if (mounted && wasShown && _running && !_paused) {
+      EdenFfi.instance.hideGame();
+    }
+    String? input;
+    if (mounted) {
+      input = await GameTextInputDialog.show(
+        context,
+        title: (request['title'] as String? ?? '').trim(),
+        description: request['guide'] as String? ?? '',
+        initialText: request['initial'] as String? ?? '',
+        maxLength: (request['maxLength'] as num?)?.toInt() ?? 0,
+        minLength: (request['minLength'] as num?)?.toInt() ?? 0,
+        password: request['password'] == true,
+        numericOnly: (request['type'] as num?)?.toInt() == 1,
+        allowCancel: request['disableCancel'] != true,
+      );
+    }
+    final accepted = input != null;
+    EdenFfi.instance.keyboardSubmit(id, input ?? '', accepted: accepted);
+    _keyboardDialogOpen = false;
+    if (mounted && wasShown && _running && !_paused) {
+      EdenFfi.instance.showGame();
+    }
   }
 
   @override
@@ -313,13 +415,19 @@ class _GameScreenState extends State<GameScreen>
               ),
             ),
           if (_running)
-            const Padding(
-              padding: EdgeInsets.only(right: 12),
-              child: _RunningBadge(),
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: _RunningBadge(paused: _paused),
             ),
           IconButton(
+            tooltip: _paused ? '继续模拟' : '暂停模拟',
+            onPressed:
+                _running && EdenFfi.instance.supportsPause ? _togglePause : null,
+            icon: Icon(_paused ? Icons.play_arrow : Icons.pause, size: 20),
+          ),
+          IconButton(
             tooltip: '已启用的金手指',
-            onPressed: _running ? _showCheatPanel : null,
+            onPressed: _running && !_paused ? _showCheatPanel : null,
             icon: const Icon(Icons.code, size: 20),
           ),
           IconButton(
@@ -472,7 +580,8 @@ class _GameScreenState extends State<GameScreen>
   }
 
   Widget _statusBar() {
-    final details = _running ? '运行中 · Vulkan · ${widget.game.titleId}' : '已停止';
+    final state = !_running ? '已停止' : (_paused ? '已暂停' : '运行中');
+    final details = '$state · Vulkan · ${widget.game.titleId}';
     return Container(
       height: 26,
       color: AppTheme.surface,
@@ -500,20 +609,24 @@ class _GameScreenState extends State<GameScreen>
 }
 
 class _RunningBadge extends StatelessWidget {
-  const _RunningBadge();
+  const _RunningBadge({required this.paused});
+
+  final bool paused;
 
   @override
   Widget build(BuildContext context) {
+    final color = paused ? const Color(0xFFFFB300) : const Color(0xFF4CAF50);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
           width: 6,
           height: 6,
-          decoration: const BoxDecoration(color: Color(0xFF4CAF50), shape: BoxShape.circle),
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
         const SizedBox(width: 6),
-        Text('运行中', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+        Text(paused ? '已暂停' : '运行中',
+            style: TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
       ],
     );
   }

@@ -28,6 +28,14 @@ typedef _GameRectNative = Int32 Function(Int32, Int32, Int32, Int32);
 typedef _GameRectDart = int Function(int, int, int, int);
 typedef _GameRunningNative = Int32 Function();
 typedef _GameRunningDart = int Function();
+typedef _PauseGameNative = Int32 Function();
+typedef _PauseGameDart = int Function();
+typedef _GamePausedNative = Int32 Function();
+typedef _GamePausedDart = int Function();
+typedef _KeyboardPollNative = Pointer<Utf8> Function();
+typedef _KeyboardPollDart = Pointer<Utf8> Function();
+typedef _KeyboardSubmitNative = Int32 Function(Uint32, Pointer<Utf8>, Int32);
+typedef _KeyboardSubmitDart = int Function(int, Pointer<Utf8>, int);
 typedef _StopGameNative = Int32 Function();
 typedef _StopGameDart = int Function();
 typedef _SetParentNative = Int32 Function(Uint64);
@@ -114,6 +122,11 @@ class EdenFfi {
   _EmbeddedLaunchDart? _launchEmbedded;
   _GameRectDart? _gameRect;
   _GameRunningDart? _gameRunning;
+  _PauseGameDart? _pauseGame;
+  _PauseGameDart? _resumeGame;
+  _GamePausedDart? _gamePaused;
+  _KeyboardPollDart? _keyboardPoll;
+  _KeyboardSubmitDart? _keyboardSubmit;
   _StopGameDart? _stopGame;
   _SetParentDart? _setParent;
   _SetEngineDart? _setEngine;
@@ -141,6 +154,9 @@ class EdenFfi {
   String? enginePath;
 
   bool get isAvailable => _scan != null;
+  bool get supportsPause =>
+      _pauseGame != null && _resumeGame != null && _gamePaused != null;
+  bool get supportsKeyboard => _keyboardPoll != null && _keyboardSubmit != null;
 
   /// Engine executable: explicit value, `EDEN_ENGINE`, next to the frontend,
   /// or the newest `runtime/<version>/eden-cli.exe`.
@@ -213,6 +229,11 @@ class EdenFfi {
           ownWindow = library.lookupFunction<_OwnWindowNative, _OwnWindowDart>('eden_own_window');
         } catch (_) {}
         _StopGameDart? stopGame;
+        _PauseGameDart? pauseGame;
+        _PauseGameDart? resumeGame;
+        _GamePausedDart? gamePaused;
+        _KeyboardPollDart? keyboardPoll;
+        _KeyboardSubmitDart? keyboardSubmit;
         _SetParentDart? setParent;
         _ReadCheatStateDart? readCheatState;
         try {
@@ -267,6 +288,21 @@ class EdenFfi {
           stopGame = library.lookupFunction<_StopGameNative, _StopGameDart>('eden_stop_game');
         } catch (_) {}
         try {
+          pauseGame = library.lookupFunction<_PauseGameNative, _PauseGameDart>('eden_pause_game');
+          resumeGame =
+              library.lookupFunction<_PauseGameNative, _PauseGameDart>('eden_resume_game');
+        } catch (_) {}
+        try {
+          gamePaused =
+              library.lookupFunction<_GamePausedNative, _GamePausedDart>('eden_game_paused');
+        } catch (_) {}
+        try {
+          keyboardPoll =
+              library.lookupFunction<_KeyboardPollNative, _KeyboardPollDart>('eden_keyboard_poll');
+          keyboardSubmit = library.lookupFunction<_KeyboardSubmitNative, _KeyboardSubmitDart>(
+              'eden_keyboard_submit');
+        } catch (_) {}
+        try {
           setParent = library.lookupFunction<_SetParentNative, _SetParentDart>('eden_set_parent');
         } catch (_) {}
         try {
@@ -315,6 +351,11 @@ class EdenFfi {
         _setRuntimeCheat = setRuntimeCheat;
         _ownWindow = ownWindow;
         _stopGame = stopGame;
+        _pauseGame = pauseGame;
+        _resumeGame = resumeGame;
+        _gamePaused = gamePaused;
+        _keyboardPoll = keyboardPoll;
+        _keyboardSubmit = keyboardSubmit;
         _setParent = setParent;
         _setEngine = setEngine;
         _setProfile = setProfile;
@@ -524,6 +565,49 @@ class EdenFfi {
   bool gameRunning() {
     if (!ensureLoaded()) return false;
     return _gameRunning?.call() == 1;
+  }
+
+  bool pauseGame() {
+    if (!ensureLoaded()) return false;
+    final fn = _pauseGame;
+    if (fn == null) return false;
+    return fn() == 0;
+  }
+
+  bool resumeGame() {
+    if (!ensureLoaded()) return false;
+    final fn = _resumeGame;
+    if (fn == null) return false;
+    return fn() == 0;
+  }
+
+  bool gamePaused() {
+    if (!ensureLoaded()) return false;
+    return _gamePaused?.call() == 1;
+  }
+
+  Map<String, dynamic>? keyboardPoll() {
+    if (!ensureLoaded()) return null;
+    final fn = _keyboardPoll;
+    if (fn == null) return null;
+    final text = _callString<String>(fn, (value) => value);
+    if (text == null || text.isEmpty) return null;
+    try {
+      return jsonDecode(text) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bool keyboardSubmit(int requestId, String text, {required bool accepted}) {
+    if (!ensureLoaded()) return false;
+    final fn = _keyboardSubmit;
+    if (fn == null) return false;
+    return _withNativeString(
+          text,
+          (native) => fn(requestId, native, accepted ? 0 : 1),
+        ) ==
+        0;
   }
 
   void stopGame() {

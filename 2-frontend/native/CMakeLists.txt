@@ -6,6 +6,7 @@ add_library(eden_host SHARED
     ${CMAKE_CURRENT_SOURCE_DIR}/vma_impl.cpp
 )
 target_include_directories(eden_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../host ${CMAKE_SOURCE_DIR}/src)
+target_include_directories(eden_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../engine)
 target_compile_definitions(eden_host PRIVATE YINGLONG_WITH_CORE=1 UNICODE _UNICODE NOMINMAX)
 target_link_libraries(eden_host PRIVATE core common)
 target_link_libraries(eden_host PRIVATE Vulkan::Headers GPUOpen::VulkanMemoryAllocator)
@@ -38,7 +39,12 @@ endif()
 # 引擎侧唯一的输入服务：前端只读它的状态并发送捕获命令。
 if (TARGET yuzu-cmd)
     target_sources(yuzu-cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../engine/input_service.cpp)
-    target_include_directories(yuzu-cmd PRIVATE ${CMAKE_SOURCE_DIR}/src)
+    target_include_directories(yuzu-cmd PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/../engine)
+    if (WIN32)
+        target_sources(yuzu-cmd PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/../engine/yinglong_software_keyboard.cpp)
+    endif()
 endif()
-
 
