@@ -171,6 +171,7 @@ class ConfigStore {
   /// 配置只能由引擎写入。前端把完整 INI 交给引擎，引擎写它自己的配置文件。
   Future<bool> save() async {
     try {
+      _markChangedDefaults();
       final buffer = StringBuffer();
       for (final section in sections) {
         buffer.writeln('[${section.name}]');
@@ -207,6 +208,34 @@ class ConfigStore {
     }
   }
 
+  /// The engine only adopts a setting when its `key\default` flag is false.
+  /// The UI edits the value entry, so mark changed values as non-default
+  /// before handing the INI back to the engine.
+  void _markChangedDefaults() {
+    for (final section in sections) {
+      final markers = <String, ConfigItem>{
+        for (final item in section.items)
+          if (item.key.endsWith(r'\default')) item.key: item,
+      };
+      final added = <ConfigItem>[];
+      for (final item in section.items) {
+        if (item.key.contains('\\') || item.value == item.initialValue) {
+          continue;
+        }
+        final markerKey = '${item.key}\\default';
+        final existing = markers[markerKey];
+        if (existing != null) {
+          existing.value = 'false';
+        } else {
+          final marker = ConfigItem(key: markerKey, value: 'false');
+          markers[markerKey] = marker;
+          added.add(marker);
+        }
+      }
+      section.items.addAll(added);
+    }
+  }
+
   static String _exeDir() {
     final path = Platform.resolvedExecutable;
     final index = path.lastIndexOf(RegExp(r'[\\/]'));
@@ -221,14 +250,14 @@ class ConfigSection {
 }
 
 class ConfigItem {
-  ConfigItem({required this.key, required this.value});
+  ConfigItem({required this.key, required this.value}) : initialValue = value;
   final String key;
+  final String initialValue;
   String value;
 
   bool get isBool => value == 'true' || value == 'false';
   bool get boolValue => value == 'true';
   bool get isInt => int.tryParse(value) != null;
 }
-
 
 
