@@ -6,6 +6,10 @@
 
 本软件**不包含任何任天堂游戏、密钥或系统文件**，请自行准备并仅运行自己合法拥有的游戏备份。
 
+# 性能展示
+
+<img width="1618" height="917" alt="image" src="https://github.com/user-attachments/assets/9b7fe995-5d4b-4faa-a5c0-af7a41d66dd4" />
+
 ---
 
 ## 功能特性
