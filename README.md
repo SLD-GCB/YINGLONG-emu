@@ -10,6 +10,12 @@
 
 <img width="1618" height="917" alt="image" src="https://github.com/user-attachments/assets/9b7fe995-5d4b-4faa-a5c0-af7a41d66dd4" />
 
+<img width="1918" height="1027" alt="屏幕截图 2026-12-18 193054" src="https://github.com/user-attachments/assets/9b3ca566-1498-4333-873c-995901cfd95d" />
+
+<img width="1915" height="1045" alt="屏幕截图 2026-12-18 192922" src="https://github.com/user-attachments/assets/156d2775-e795-4a0f-a61c-3a8571b70a0c" />
+
+<img width="1918" height="947" alt="屏幕截图 2026-12-18 193412" src="https://github.com/user-attachments/assets/ce0c01c4-4902-43cb-adc5-e60f3b232fb1" />
+
 ---
 
 ## 功能特性
