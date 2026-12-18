@@ -71,6 +71,56 @@ function Copy-Into([string]$source, [string]$target) {
     Copy-Item -Path (Join-Path $source '*') -Destination $target -Recurse -Force
 }
 
+function Reset-PackagedEngineConfig([string]$ConfigPath) {
+    if (-not (Test-Path -LiteralPath $ConfigPath)) { return }
+
+    $dataPathKeys = @(
+        'nand_directory',
+        'sdmc_directory',
+        'load_directory',
+        'dump_directory',
+        'tas_directory',
+        'save_directory'
+    )
+    $section = ''
+    $backendSet = $false
+    $output = New-Object System.Collections.Generic.List[string]
+
+    foreach ($line in [System.IO.File]::ReadAllLines($ConfigPath)) {
+        $trimmed = $line.Trim()
+        if ($trimmed.StartsWith('[') -and $trimmed.EndsWith(']')) {
+            $section = $trimmed
+        }
+
+        if ($section -eq '[Data%20Storage]' -and
+            $trimmed -match '^([A-Za-z0-9_]+)(?:\\default)?=' -and
+            $dataPathKeys -contains $Matches[1]) {
+            continue
+        }
+
+        if ($section -eq '[Renderer]' -and $trimmed -match '^backend\s*=') {
+            $output.Add('backend=1')
+            $backendSet = $true
+            continue
+        }
+
+        $output.Add($line)
+    }
+
+    if (-not $backendSet) {
+        $rendererIndex = $output.IndexOf('[Renderer]')
+        if ($rendererIndex -ge 0) {
+            $output.Insert($rendererIndex + 1, 'backend=1')
+        } else {
+            $output.Add('[Renderer]')
+            $output.Add('backend=1')
+        }
+    }
+
+    [System.IO.File]::WriteAllLines(
+        $ConfigPath, $output.ToArray(), [System.Text.UTF8Encoding]::new($false))
+}
+
 function Get-DistJunctions([string]$Root) {
     if (-not (Test-Path -LiteralPath $Root)) { return @() }
     $rootFull = [System.IO.Path]::GetFullPath($Root).TrimEnd('\') + '\'
@@ -249,6 +299,8 @@ if (Test-Path $engineUserBackup) {
         }
         New-DirectoryLink -Path (Join-Path $engineUserDest $junction.LinkRelative) -Target $target
     }
+    Write-Step 'sanitize packaged engine config'
+    Reset-PackagedEngineConfig -ConfigPath (Join-Path $engineUserDest 'config\sdl2-config.ini')
 }
 Remove-Item -LiteralPath $restoreState -Force
 

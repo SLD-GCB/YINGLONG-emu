@@ -324,7 +324,10 @@ VirtualDir PatchManager::PatchExeFS(VirtualDir exefs) const {
 
     if (!update_disabled && update != nullptr && update->GetExeFS() != nullptr) {
         auto update_exefs = update->GetExeFS();
-        VirtualDir merged_exefs = exefs;
+        // The base game is usually launched straight from a file, so the
+        // content provider has no base Program NCA to merge with. Do not fall
+        // back to the un-updated ExeFS in that case.
+        VirtualDir merged_exefs = nullptr;
         const auto update_raw = content_provider.GetEntryRaw(update_tid, ContentRecordType::Program);
         const auto base_raw = content_provider.GetEntryRaw(title_id, ContentRecordType::Program);
         if (update_raw != nullptr && base_raw != nullptr) {

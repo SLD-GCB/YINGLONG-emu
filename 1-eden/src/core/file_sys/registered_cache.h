@@ -273,6 +273,7 @@ public:
     void Refresh() override;
     bool HasEntry(u64 title_id, ContentRecordType type) const override;
     std::optional<u32> GetEntryVersion(u64 title_id) const override;
+    std::string GetEntryVersionString(u64 title_id) const;
     VirtualFile GetEntryUnparsed(u64 title_id, ContentRecordType type) const override;
     VirtualFile GetEntryRaw(u64 title_id, ContentRecordType type) const override;
     std::unique_ptr<NCA> GetEntry(u64 title_id, ContentRecordType type) const override;

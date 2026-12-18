@@ -1344,6 +1344,21 @@ std::optional<u32> ManualContentProvider::GetEntryVersion(u64 title_id) const {
     return newest;
 }
 
+std::string ManualContentProvider::GetEntryVersionString(u64 title_id) const {
+    std::optional<u32> newest;
+    std::string version_string;
+    for (const auto& entry : multi_version_entries) {
+        if (entry.title_id != title_id) {
+            continue;
+        }
+        if (!newest || entry.version > *newest) {
+            newest = entry.version;
+            version_string = entry.version_string;
+        }
+    }
+    return version_string;
+}
+
 VirtualFile ManualContentProvider::GetEntryUnparsed(u64 title_id, ContentRecordType type) const {
     return GetEntryRaw(title_id, type);
 }

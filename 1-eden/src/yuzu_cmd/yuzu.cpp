@@ -459,6 +459,18 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     state->system.RegisterContentProvider(FileSys::ContentProviderUnionSlot::FrontendManual,
                                          manual_provider_ptr);
 
+    // Integrated gamecards/NSPs can carry update and DLC content in the same
+    // container as the base application.
+    if (const auto base_file =
+            state->system.GetFilesystem()->OpenFile(lp.filepath, FileSys::OpenMode::Read)) {
+        if (manual_provider_ptr->AddEntriesFromContainer(base_file, true)) {
+            // The base entries must also be present for embedded update/DLC
+            // content to resolve correctly.
+            manual_provider_ptr->ClearAllEntries();
+            manual_provider_ptr->AddEntriesFromContainer(base_file);
+        }
+    }
+
     const auto register_addon = [&](const std::string& path) {
         const auto file = state->system.GetFilesystem()->OpenFile(path, FileSys::OpenMode::Read);
         if (!file) {

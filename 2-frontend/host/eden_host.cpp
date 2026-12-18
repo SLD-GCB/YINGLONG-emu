@@ -1959,7 +1959,9 @@ EDEN_EXPORT char* eden_scan_dir(const char* path) {
 #include "core/core.h"
 #include "core/file_sys/vfs/vfs_real.h"
 #include "core/hle/service/filesystem/filesystem.h"
+#include "core/file_sys/common_funcs.h"
 #include "core/file_sys/control_metadata.h"
+#include "core/file_sys/registered_cache.h"
 #include "core/loader/loader.h"
 
 namespace {
@@ -2078,6 +2080,15 @@ EDEN_EXPORT char* eden_scan_programs(const char* path) {
         return nullptr;
     }
 
+    FileSys::ManualContentProvider embedded_content;
+    embedded_content.AddEntriesFromContainer(file, true);
+
+    std::set<u64> embedded_dlc_ids;
+    for (const auto& entry : embedded_content.ListEntriesFilter(
+             FileSys::TitleType::AOC, std::nullopt, std::nullopt)) {
+        embedded_dlc_ids.insert(entry.title_id);
+    }
+
     std::string json = "{\"programs\":[";
     for (size_t index = 0; index < ids.size(); ++index) {
         std::string title;
@@ -2099,13 +2110,37 @@ EDEN_EXPORT char* eden_scan_programs(const char* path) {
         if (index != 0) {
             json += ',';
         }
+        const u64 base_id = FileSys::GetBaseTitleID(ids[index]);
+        const u64 update_id = FileSys::GetUpdateTitleID(base_id);
+        const u32 embedded_update_raw =
+            embedded_content.GetEntryVersion(update_id).value_or(0);
+        const std::string embedded_update_version =
+            embedded_content.GetEntryVersionString(update_id);
+        std::string embedded_dlc_json;
+        for (const u64 dlc_id : embedded_dlc_ids) {
+            if (FileSys::GetBaseTitleID(dlc_id) != base_id) {
+                continue;
+            }
+            char dlc_buffer[32]{};
+            std::snprintf(dlc_buffer, sizeof(dlc_buffer), "%016llX",
+                          static_cast<unsigned long long>(dlc_id));
+            if (!embedded_dlc_json.empty()) {
+                embedded_dlc_json += ',';
+            }
+            embedded_dlc_json += std::string("\"") + dlc_buffer + "\"";
+        }
         char id_buffer[32]{};
         std::snprintf(id_buffer, sizeof(id_buffer), "%016llX",
                       static_cast<unsigned long long>(ids[index]));
         json += std::string("{\"index\":") + std::to_string(index) + ",\"title_id\":\"" +
                 id_buffer + "\",\"title\":\"" + MetaEscape(title) + "\",\"version\":\"" +
-                MetaEscape(version) + "\",\"icon\":\"" + MetaBase64(icon) + "\"}";
-    }    json += "]}";
+                MetaEscape(version) + "\",\"icon\":\"" + MetaBase64(icon) +
+                "\",\"embedded_update_version\":\"" + MetaEscape(embedded_update_version) +
+                "\",\"embedded_update_raw_version\":" +
+                std::to_string(embedded_update_raw) + ",\"embedded_dlc_ids\":[" +
+                embedded_dlc_json + "]}";
+    }
+    json += "]}";
     return Duplicate(json);
 }
 

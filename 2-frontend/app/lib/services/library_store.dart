@@ -36,7 +36,8 @@ class LibraryStore {
       if (file.existsSync()) {
         final decoded = json.decode(file.readAsStringSync());
         if (decoded is Map<String, dynamic>) {
-          for (final entry in decoded['directories'] as List<dynamic>? ?? const []) {
+          for (final entry
+              in decoded['directories'] as List<dynamic>? ?? const []) {
             if (entry is String && entry.isNotEmpty) {
               directories.add(entry);
             }
@@ -59,7 +60,10 @@ class LibraryStore {
   void applyCaches() {
     for (final game in index.games) {
       final cached = _titles[game.titleId];
-      if (cached != null && cached.isNotEmpty && !game.bundle && !_metadataReady(game)) {
+      if (cached != null &&
+          cached.isNotEmpty &&
+          !game.bundle &&
+          !_metadataReady(game)) {
         game.name = cached;
       }
       final cachedVersion = _versions[game.titleId];
@@ -126,14 +130,26 @@ class LibraryStore {
         continue;
       }
       final programs = EdenFfi.instance.scanPrograms(item.path);
-      _logMeta('programs ${item.name} count=${programs.length} '
-          'titles=${programs.map((p) => p['title']).join('|')}');
+      _logMeta(
+        'programs ${item.name} count=${programs.length} '
+        'titles=${programs.map((p) => p['title']).join('|')}',
+      );
       final titles = <String>{
-        for (final program in programs) (program['title'] as String? ?? '').trim(),
+        for (final program in programs)
+          (program['title'] as String? ?? '').trim(),
       }..remove('');
       // Only split when the container really exposes distinct games; bundles
       // whose programs share one NACP keep their original single entry.
       if (programs.length <= 1 || titles.length <= 1) {
+        if (programs.isNotEmpty) {
+          final program = programs.firstWhere(
+            (p) =>
+                ((p['title_id'] as String?) ?? '').toUpperCase() ==
+                item.titleId.toUpperCase(),
+            orElse: () => programs.first,
+          );
+          _applyEmbedded(item, program);
+        }
         result.add(item);
         continue;
       }
@@ -154,7 +170,7 @@ class LibraryStore {
             iconPath = file.path;
           } catch (_) {}
         }
-        result.add(RawContent(
+        final content = RawContent(
           titleId: titleId,
           name: title.isNotEmpty ? title : '${item.name} (#${index + 1})',
           path: item.path,
@@ -162,10 +178,49 @@ class LibraryStore {
           version: version,
           iconPath: iconPath,
           bundle: true,
-        ));
+        );
+        _applyEmbedded(content, program);
+        result.add(content);
       }
     }
     return result;
+  }
+
+  static String _embeddedUpdateDisplay(
+    Map<String, dynamic> program,
+    String baseName,
+  ) {
+    final raw = (program['embedded_update_version'] as String? ?? '').trim();
+    if (raw.isNotEmpty) {
+      final lower = raw.toLowerCase();
+      return lower.startsWith('v') ? raw : 'v$raw';
+    }
+    final match = RegExp(r'\[v(\d+(?:\.\d+){1,3})\]').firstMatch(baseName);
+    return match == null ? '' : 'v${match.group(1)}';
+  }
+
+  static int _embeddedUpdateRaw(Map<String, dynamic> program) {
+    final value = program['embedded_update_raw_version'];
+    if (value is num) return value.toInt();
+    return int.tryParse(value?.toString() ?? '') ?? 0;
+  }
+
+  static List<String> _embeddedDlcIds(Map<String, dynamic> program) {
+    final value = program['embedded_dlc_ids'];
+    if (value is! List) return const [];
+    return value
+        .map((item) => item.toString())
+        .where((id) => id.isNotEmpty)
+        .toList();
+  }
+
+  static void _applyEmbedded(RawContent content, Map<String, dynamic> program) {
+    content.embeddedUpdateVersion = _embeddedUpdateDisplay(
+      program,
+      content.name,
+    );
+    content.embeddedUpdateRawVersion = _embeddedUpdateRaw(program);
+    content.embeddedDlcIds = _embeddedDlcIds(program);
   }
 
   /// Detects LayeredFS patches next to each game and installs them.
@@ -231,7 +286,10 @@ class LibraryStore {
     return false;
   }
 
-  Future<void> hydrateMetadata({bool force = false, void Function(int done, int total)? onProgress}) async {
+  Future<void> hydrateMetadata({
+    bool force = false,
+    void Function(int done, int total)? onProgress,
+  }) async {
     final games = index.games;
     var done = 0;
     for (final game in games) {
@@ -239,7 +297,10 @@ class LibraryStore {
       onProgress?.call(done, games.length);
       // Bundle programs keep the per-program NACP title from the scan.
       if (game.bundle) continue;
-      final needsMeta = force || !_metadataReady(game) || !_versions.containsKey(game.titleId);
+      final needsMeta =
+          force ||
+          !_metadataReady(game) ||
+          !_versions.containsKey(game.titleId);
       if (!needsMeta) continue;
       final path = game.basePath;
       Map<String, dynamic>? meta;
@@ -269,7 +330,9 @@ class LibraryStore {
       if (iconText.isNotEmpty) {
         try {
           final bytes = base64Decode(iconText);
-          final iconFile = File(AppPaths.joinIn(iconsDir, '${game.titleId}.jpg'));
+          final iconFile = File(
+            AppPaths.joinIn(iconsDir, '${game.titleId}.jpg'),
+          );
           iconFile.writeAsBytesSync(bytes);
           game.iconPath = iconFile.path;
         } catch (_) {}
@@ -281,7 +344,8 @@ class LibraryStore {
 
   bool _metadataReady(GameEntry game) {
     final name = game.name.trim();
-    final hasTitle = name.isNotEmpty && !name.contains('&#') && !name.contains('&amp;');
+    final hasTitle =
+        name.isNotEmpty && !name.contains('&#') && !name.contains('&amp;');
     final iconPath = game.iconPath;
     final hasIcon =
         iconPath != null && iconPath.isNotEmpty && File(iconPath).existsSync();
@@ -310,7 +374,8 @@ class LibraryStore {
       final decoded = json.decode(file.readAsStringSync());
       if (decoded is Map<String, dynamic>) {
         for (final entry in decoded.entries) {
-          if (entry.value is String) _versions[entry.key] = entry.value as String;
+          if (entry.value is String)
+            _versions[entry.key] = entry.value as String;
         }
       }
     } catch (_) {}
@@ -323,6 +388,7 @@ class LibraryStore {
       file.writeAsStringSync(json.encode(_versions));
     } catch (_) {}
   }
+
   void _saveTitleCache() {
     try {
       final file = File(AppPaths.titlesFile);
@@ -347,7 +413,10 @@ class LibraryStore {
 void _logMeta(String message) {
   try {
     final stamp = DateTime.now().toIso8601String();
-    File('${AppPaths.dataRoot}\\meta.log')
-        .writeAsStringSync('$stamp $message\n', mode: FileMode.append, flush: true);
+    File('${AppPaths.dataRoot}\\meta.log').writeAsStringSync(
+      '$stamp $message\n',
+      mode: FileMode.append,
+      flush: true,
+    );
   } catch (_) {}
 }

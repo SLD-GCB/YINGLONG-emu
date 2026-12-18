@@ -7,6 +7,10 @@ class GameEntry {
     this.version = '',
     this.updatePath,
     this.updateVersion = '',
+    this.updateRawVersion = 0,
+    this.embeddedUpdateVersion = '',
+    this.embeddedUpdateRawVersion = 0,
+    this.embeddedDlcIds = const [],
     this.dlcPaths = const [],
     this.modPaths = const [],
     this.iconPath,
@@ -21,7 +25,12 @@ class GameEntry {
 
   String? updatePath;
   String updateVersion;
+  int updateRawVersion;
 
+  /// Update and DLC stored inside an integrated base container.
+  final String embeddedUpdateVersion;
+  final int embeddedUpdateRawVersion;
+  final List<String> embeddedDlcIds;
   final List<String> dlcPaths;
   final List<String> modPaths;
 
@@ -32,12 +41,19 @@ class GameEntry {
   /// True when this entry is one program inside a multi-game container.
   final bool bundle;
 
-  bool get hasUpdate => updatePath != null;
-  bool get hasDlc => dlcPaths.isNotEmpty;
+  bool get hasExternalUpdate => updatePath != null;
+  bool get hasEmbeddedUpdate => embeddedUpdateVersion.isNotEmpty;
+  bool get hasUpdate => hasExternalUpdate || hasEmbeddedUpdate;
+  bool get hasDlc => dlcPaths.isNotEmpty || embeddedDlcIds.isNotEmpty;
   bool get hasMods => modPaths.isNotEmpty;
 
   String get displayVersion {
-    if (hasUpdate && updateVersion.isNotEmpty) return updateVersion;
+    if (hasExternalUpdate &&
+        updateVersion.isNotEmpty &&
+        (!hasEmbeddedUpdate || updateRawVersion >= embeddedUpdateRawVersion)) {
+      return updateVersion;
+    }
+    if (hasEmbeddedUpdate) return embeddedUpdateVersion;
     return version;
   }
 }
@@ -87,8 +103,13 @@ class LibraryIndex {
       basePath: base.path,
       version: base.version,
       updatePath: update?.path,
-      updateVersion:
-          update == null ? '' : _preferDottedVersion(update.version, update.name),
+      updateVersion: update == null
+          ? ''
+          : _preferDottedVersion(update.version, update.name),
+      updateRawVersion: update == null ? 0 : _versionKey(update.version),
+      embeddedUpdateVersion: base.embeddedUpdateVersion,
+      embeddedUpdateRawVersion: base.embeddedUpdateRawVersion,
+      embeddedDlcIds: base.embeddedDlcIds,
       dlcPaths: dlcs.map((d) => d.path).toList(),
       modPaths: mods.map((m) => m.path).toList(),
       iconPath: base.iconPath,
@@ -98,7 +119,8 @@ class LibraryIndex {
 
   static String _displayName(RawContent base) {
     final name = base.name.trim();
-    final looksBracketed = name.isEmpty || name.startsWith('[') || name.startsWith('(');
+    final looksBracketed =
+        name.isEmpty || name.startsWith('[') || name.startsWith('(');
     if (!looksBracketed) return name;
 
     final segments = base.path.split(RegExp(r'[\\/]'));
@@ -141,6 +163,9 @@ class RawContent {
     required this.path,
     required this.kind,
     this.version = '',
+    this.embeddedUpdateVersion = '',
+    this.embeddedUpdateRawVersion = 0,
+    this.embeddedDlcIds = const [],
     this.iconPath,
     this.developer = '',
     this.bundle = false,
@@ -151,6 +176,9 @@ class RawContent {
   final String path;
   final ContentKind kind;
   final String version;
+  String embeddedUpdateVersion;
+  int embeddedUpdateRawVersion;
+  List<String> embeddedDlcIds;
   final String? iconPath;
   final String developer;
   final bool bundle;

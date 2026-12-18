@@ -65,10 +65,16 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(game.name, style: Theme.of(context).textTheme.titleLarge),
+                  Text(
+                    game.name,
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
                   const SizedBox(height: 6),
                   _kv('标题 ID', game.titleId),
-                  _kv('版本', game.displayVersion.isEmpty ? '未知' : game.displayVersion),
+                  _kv(
+                    '版本',
+                    game.displayVersion.isEmpty ? '未知' : game.displayVersion,
+                  ),
                   _kv('路径', game.basePath),
                   if (game.developer.isNotEmpty) _kv('开发商', game.developer),
                 ],
@@ -85,9 +91,9 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
         _section(
           context,
           '更新',
-          game.hasUpdate ? 1 : 0,
+          (game.hasExternalUpdate ? 1 : 0) + (game.hasEmbeddedUpdate ? 1 : 0),
           children: [
-            if (game.hasUpdate)
+            if (game.hasExternalUpdate)
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.system_update_alt),
@@ -105,15 +111,22 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
                     ),
                   ],
                 ),
-              )
-            else
+              ),
+            if (game.hasEmbeddedUpdate)
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.system_update_alt),
+                title: Text(game.embeddedUpdateVersion),
+                subtitle: const Text('整合包内置'),
+              ),
+            if (!game.hasUpdate)
               const ListTile(dense: true, title: Text('未检测到更新')),
           ],
         ),
         _section(
           context,
           'DLC',
-          game.dlcPaths.length,
+          game.dlcPaths.length + game.embeddedDlcIds.length,
           children: [
             for (final path in game.dlcPaths)
               ListTile(
@@ -122,7 +135,14 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
                 title: Text(path.split(RegExp(r'[\\/]')).last),
                 subtitle: Text(path),
               ),
-            if (game.dlcPaths.isEmpty)
+            for (final id in game.embeddedDlcIds)
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.extension),
+                title: const Text('内置 DLC'),
+                subtitle: Text('整合包内置 · $id'),
+              ),
+            if (!game.hasDlc)
               const ListTile(dense: true, title: Text('未检测到 DLC')),
           ],
         ),
@@ -174,9 +194,8 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
       _toast('eden_host 未加载，无法启动');
       return;
     }
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => GameScreen(game: game)),
-    );
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => GameScreen(game: game)));
   }
 
   Future<void> _openFolder() async {
@@ -219,6 +238,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
     final directory = File(path).existsSync() ? _parentOf(path) : path;
     showFolderBrowser(context, directory);
   }
+
   Future<void> _verifyFiles() async {
     final targets = <String>[
       game.basePath,
@@ -255,7 +275,9 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
     await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(failures == 0 ? '校验通过（${targets.length} 个文件）' : '发现 $failures 个问题'),
+        title: Text(
+          failures == 0 ? '校验通过（${targets.length} 个文件）' : '发现 $failures 个问题',
+        ),
         content: SizedBox(
           width: 520,
           child: SingleChildScrollView(
@@ -278,7 +300,10 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('关闭')),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('关闭'),
+          ),
         ],
       ),
     );
@@ -328,7 +353,10 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
         title: const Text('移除更新？'),
         content: Text('会删除这个文件：\n$path\n\n删除后游戏回到本体版本，无法撤销。'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
             child: const Text('删除'),
@@ -365,14 +393,17 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
   static String _nameOf(String path) => path.split(RegExp(r'[\\/]')).last;
 
   static String _formatSize(int bytes) {
-    if (bytes >= 1 << 30) return '${(bytes / (1 << 30)).toStringAsFixed(1)} GiB';
-    if (bytes >= 1 << 20) return '${(bytes / (1 << 20)).toStringAsFixed(1)} MiB';
+    if (bytes >= 1 << 30)
+      return '${(bytes / (1 << 30)).toStringAsFixed(1)} GiB';
+    if (bytes >= 1 << 20)
+      return '${(bytes / (1 << 20)).toStringAsFixed(1)} MiB';
     return '${(bytes / 1024).toStringAsFixed(0)} KiB';
   }
 
   void _toast(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   Widget _kv(String key, String value) {
@@ -383,7 +414,10 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
         children: [
           SizedBox(
             width: 64,
-            child: Text(key, style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+            child: Text(
+              key,
+              style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+            ),
           ),
           Expanded(
             child: SelectableText(value, style: const TextStyle(fontSize: 12)),
@@ -393,8 +427,12 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
     );
   }
 
-  Widget _section(BuildContext context, String title, int count,
-      {required List<Widget> children}) {
+  Widget _section(
+    BuildContext context,
+    String title,
+    int count, {
+    required List<Widget> children,
+  }) {
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       child: ExpansionTile(
