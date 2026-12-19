@@ -222,7 +222,7 @@ foreach ($file in @($engineExe, $hostDll, $packTool, $launcherExe)) {
 $flutterOut = Join-Path $frontendRoot 'app\build\windows\x64\runner\Release'
 if (-not $SkipFlutter) {
     Write-Step 'build Flutter frontend'
-    Invoke-Cmd "cd /d `"$(Join-Path $frontendRoot 'app')`" && `"$flutter`" build windows --release --no-pub"
+    Invoke-Cmd "cd /d `"$(Join-Path $frontendRoot 'app')`" && `"$flutter`" build windows --release --no-pub --dart-define=YINGLONG_VERSION=$Version"
 }
 if (-not (Test-Path (Join-Path $flutterOut 'yinglong.exe'))) {
     throw "frontend build missing: $flutterOut"

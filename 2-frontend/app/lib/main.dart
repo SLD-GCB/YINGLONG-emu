@@ -119,12 +119,28 @@ class _HomeShellState extends State<HomeShell> {
 class AboutScreen extends StatelessWidget {
   const AboutScreen({super.key});
 
+  static const String _injectedVersion =
+      String.fromEnvironment('YINGLONG_VERSION', defaultValue: '');
+
   static String _version() {
+    if (_injectedVersion.isNotEmpty) {
+      return _injectedVersion;
+    }
     try {
-      final file = File('${File(Platform.resolvedExecutable).parent.path}\\version.json');
-      if (file.existsSync()) {
-        final text = file.readAsStringSync();
-        final match = RegExp(r'"version"\s*:\s*"([^"]+)"').firstMatch(text);
+      final exeDir = File(Platform.resolvedExecutable).parent;
+      final candidates = <File>[
+        File('${exeDir.path}${Platform.pathSeparator}version.json'),
+        File('${exeDir.parent.parent.parent.path}${Platform.pathSeparator}version.json'),
+      ];
+      final dataDir = Platform.environment['YINGLONG_DATA_DIR'];
+      if (dataDir != null && dataDir.isNotEmpty) {
+        candidates.add(File(
+            '${Directory(dataDir).parent.parent.path}${Platform.pathSeparator}version.json'));
+      }
+      for (final file in candidates) {
+        if (!file.existsSync()) continue;
+        final match =
+            RegExp(r'"version"\s*:\s*"([^"]+)"').firstMatch(file.readAsStringSync());
         if (match != null) return match.group(1)!;
       }
     } catch (_) {}
