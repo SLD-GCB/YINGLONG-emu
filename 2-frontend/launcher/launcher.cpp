@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 //
 // 应龙启动器（入口程序）。
 //
@@ -266,29 +266,9 @@ int wmain(int argc, wchar_t** argv) {
     SetEnvironmentVariableW(L"EDEN_ENGINE", (engine_dir / kEngineExe).wstring().c_str());
     SetEnvironmentVariableW(L"YINGLONG_ENGINE_DIR", engine_data.wstring().c_str());
 
-    // First run: bring over the small key files so games can boot. Firmware is
-    // left to the frontend's import flow (it can be several GB).
-    wchar_t appdata[MAX_PATH * 2]{};
-    if (GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH * 2) > 0) {
-        const fs::path legacy_keys = fs::path(appdata) / L"eden" / L"keys";
-        const fs::path portable_keys = engine_data / L"keys";
-        std::error_code key_error;
-        if (fs::is_directory(legacy_keys, key_error)) {
-            fs::create_directories(portable_keys, key_error);
-            key_error.clear();
-            for (const auto& entry : fs::directory_iterator(legacy_keys, key_error)) {
-                if (key_error || !entry.is_regular_file()) {
-                    continue;
-                }
-                const fs::path target = portable_keys / entry.path().filename();
-                if (fs::exists(target)) {
-                    continue;
-                }
-                std::error_code copy_error;
-                fs::copy_file(entry.path(), target, copy_error);
-            }
-        }
-    }
+    // Keys are installed explicitly through the frontend. Do not seed them from
+    // legacy %APPDATA%\eden\keys data, otherwise a clean extract appears to
+    // have bundled keys.
     SetEnvironmentVariableW(L"YINGLONG_DATA_DIR", (base / L"yinglong" / L"frontend").wstring().c_str());
 
     std::wstring command = L"\"" + frontend.wstring() + L"\"";

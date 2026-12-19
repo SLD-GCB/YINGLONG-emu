@@ -49,6 +49,51 @@ const std::array<int, 2> SdlConfig::default_ringcon_analogs{{
     0,
 }};
 
+namespace {
+
+bool IsKeyboardOrMouseMapping(const std::string& serialized) {
+    if (serialized.empty()) {
+        return true;
+    }
+    return serialized.find("keyboard") != std::string::npos ||
+           serialized.find("mouse") != std::string::npos;
+}
+
+void SanitizeKeyboardMouseInput() {
+    const auto clear = [](std::string& mapping) {
+        if (IsKeyboardOrMouseMapping(mapping)) {
+            mapping = "engine:null";
+        }
+    };
+
+    for (auto& player : Settings::values.players.GetValue()) {
+        for (auto& mapping : player.buttons) {
+            clear(mapping);
+        }
+        for (auto& mapping : player.analogs) {
+            clear(mapping);
+        }
+        for (auto& mapping : player.motions) {
+            clear(mapping);
+        }
+    }
+    for (auto& mapping : Settings::values.debug_pad_buttons) {
+        clear(mapping);
+    }
+    for (auto& mapping : Settings::values.debug_pad_analogs) {
+        clear(mapping);
+    }
+    clear(Settings::values.ringcon_analogs);
+
+    Settings::values.mouse_panning.SetValue(false);
+    Settings::values.mouse_enabled.SetValue(false);
+    Settings::values.emulate_analog_keyboard.SetValue(false);
+    Settings::values.keyboard_enabled.SetValue(false);
+    Settings::values.debug_pad_enabled.SetValue(false);
+}
+
+} // namespace
+
 SdlConfig::SdlConfig(const std::optional<std::string> config_path) {
     Initialize(config_path);
     ReadSdlValues();
@@ -84,6 +129,7 @@ void SdlConfig::ReadSdlControlValues() {
         ReadSdlPlayerValues(p);
     }
     if (IsCustomConfig()) {
+        SanitizeKeyboardMouseInput();
         EndGroup();
         return;
     }
@@ -91,6 +137,7 @@ void SdlConfig::ReadSdlControlValues() {
     ReadHidbusValues();
 
     EndGroup();
+    SanitizeKeyboardMouseInput();
 }
 
 void SdlConfig::ReadSdlPlayerValues(const std::size_t player_index) {

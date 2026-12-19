@@ -155,6 +155,70 @@ Common::ParamPackage MakeUnboundParam() {
     return param;
 }
 
+bool IsKeyboardOrMouseMapping(const std::string& serialized) {
+    if (serialized.empty()) {
+        // SdlConfig fills empty mappings with keyboard defaults on reload.
+        return true;
+    }
+    return serialized.find("keyboard") != std::string::npos ||
+           serialized.find("mouse") != std::string::npos;
+}
+
+void DisableKeyboardMouseInput(Core::System& system) {
+    // Auto-mapping only covers the eight player slots. The remaining slots and all motion
+    // mappings otherwise keep SdlConfig's keyboard defaults.
+    auto& players = Settings::values.players.GetValue();
+    for (std::size_t player_index = 0; player_index < players.size(); ++player_index) {
+        auto* controller = system.HIDCore().GetEmulatedControllerByIndex(player_index);
+        if (controller == nullptr) {
+            continue;
+        }
+        auto& player = players[player_index];
+        bool changed = false;
+        for (std::size_t i = 0; i < player.buttons.size(); ++i) {
+            if (IsKeyboardOrMouseMapping(player.buttons[i])) {
+                controller->SetButtonParam(i, MakeUnboundParam());
+                changed = true;
+            }
+        }
+        for (std::size_t i = 0; i < player.analogs.size(); ++i) {
+            if (IsKeyboardOrMouseMapping(player.analogs[i])) {
+                controller->SetStickParam(i, MakeUnboundParam());
+                changed = true;
+            }
+        }
+        for (std::size_t i = 0; i < player.motions.size(); ++i) {
+            if (IsKeyboardOrMouseMapping(player.motions[i])) {
+                controller->SetMotionParam(i, MakeUnboundParam());
+                changed = true;
+            }
+        }
+        if (changed) {
+            controller->SaveCurrentConfig();
+        }
+    }
+
+    for (auto& mapping : Settings::values.debug_pad_buttons) {
+        if (IsKeyboardOrMouseMapping(mapping)) {
+            mapping = MakeUnboundParam().Serialize();
+        }
+    }
+    for (auto& mapping : Settings::values.debug_pad_analogs) {
+        if (IsKeyboardOrMouseMapping(mapping)) {
+            mapping = MakeUnboundParam().Serialize();
+        }
+    }
+    if (IsKeyboardOrMouseMapping(Settings::values.ringcon_analogs)) {
+        Settings::values.ringcon_analogs = MakeUnboundParam().Serialize();
+    }
+
+    Settings::values.mouse_panning.SetValue(false);
+    Settings::values.mouse_enabled.SetValue(false);
+    Settings::values.emulate_analog_keyboard.SetValue(false);
+    Settings::values.keyboard_enabled.SetValue(false);
+    Settings::values.debug_pad_enabled.SetValue(false);
+}
+
 struct SdlControllerInfo {
     Common::ParamPackage device;
     std::string guid;
@@ -385,6 +449,7 @@ std::string ApplyGlobalMapping(Core::System& system,
             controller->SaveCurrentConfig();
         }
     }
+    DisableKeyboardMouseInput(system);
     config.SaveAllValues();
 
     std::string out = "{\"ok\":true,\"multiplayer\":";

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:ffi/ffi.dart';
 
 import '../models/game_entry.dart';
+import '../services/game_config_paths.dart';
 
 typedef _ScanNative = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _ScanDart = Pointer<Utf8> Function(Pointer<Utf8>);
@@ -22,6 +23,8 @@ typedef _ConfigPathNative = Pointer<Utf8> Function();
 typedef _ConfigPathDart = Pointer<Utf8> Function();
 typedef _DirsNative = Pointer<Utf8> Function();
 typedef _DirsDart = Pointer<Utf8> Function();
+typedef _VersionInfoNative = Pointer<Utf8> Function();
+typedef _VersionInfoDart = Pointer<Utf8> Function();
 typedef _EmbeddedLaunchNative = Int32 Function(Pointer<Utf8>);
 typedef _EmbeddedLaunchDart = int Function(Pointer<Utf8>);
 typedef _GameRectNative = Int32 Function(Int32, Int32, Int32, Int32);
@@ -119,6 +122,7 @@ class EdenFfi {
   _DevicesDart? _listDevices;
   _ConfigPathDart? _configPath;
   _DirsDart? _dataDirs;
+  _VersionInfoDart? _versionInfo;
   _EmbeddedLaunchDart? _launchEmbedded;
   _GameRectDart? _gameRect;
   _GameRunningDart? _gameRunning;
@@ -206,6 +210,7 @@ class EdenFfi {
         _ScanProgramsDart? scanPrograms;
         _ConfigPathDart? configPath;
         _DirsDart? dataDirs;
+        _VersionInfoDart? versionInfo;
         _EmbeddedLaunchDart? launchEmbedded;
         _GameRectDart? gameRect;
         _GameRunningDart? gameRunning;
@@ -268,6 +273,10 @@ class EdenFfi {
         } catch (_) {}
         try {
           dataDirs = library.lookupFunction<_DirsNative, _DirsDart>('eden_data_dirs');
+        } catch (_) {}
+        try {
+          versionInfo =
+              library.lookupFunction<_VersionInfoNative, _VersionInfoDart>('eden_version_info');
         } catch (_) {}
         try {
           launchEmbedded = library
@@ -341,6 +350,7 @@ class EdenFfi {
         _listDevices = listDevices;
         _configPath = configPath;
         _dataDirs = dataDirs;
+        _versionInfo = versionInfo;
         _launchEmbedded = launchEmbedded;
         _gameRect = gameRect;
         _gameRunning = gameRunning;
@@ -532,9 +542,12 @@ class EdenFfi {
     }
 
     final engine = resolvedEnginePath;
-    final config = _engineConfigFor(engine);
+    var config = GameConfigPaths.launchConfigPath(configPath(), titleId);
+    if (config.isEmpty) {
+      config = _engineConfigFor(engine) ?? '';
+    }
     final setEngineResult = _withNativeString(engine, (engineNative) {
-      return _withNativeString(config ?? '', (configNative) {
+      return _withNativeString(config, (configNative) {
         return setEngine(engineNative, configNative);
       });
     });
@@ -627,6 +640,16 @@ class EdenFfi {
     final fn = _importFirmware;
     if (fn == null) return -1;
     return _withNativeString(path, (native) => fn(native));
+  }
+
+  Map<String, dynamic>? versionInfo() {
+    if (!ensureLoaded()) return null;
+    final fn = _versionInfo;
+    if (fn == null) return null;
+    return _callString<Map<String, dynamic>>(
+      fn,
+      (text) => json.decode(text) as Map<String, dynamic>,
+    );
   }
 
   List<VulkanDevice> listVulkanDevices() {

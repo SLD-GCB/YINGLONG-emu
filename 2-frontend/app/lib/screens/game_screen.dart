@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../ffi/eden_ffi.dart';
 import '../models/game_entry.dart';
 import '../services/cheat_store.dart';
+import '../services/config_store.dart';
 import '../services/engine_input_service.dart';
 import '../services/profile_store.dart';
 import '../theme/app_theme.dart';
@@ -98,7 +99,9 @@ class _GameScreenState extends State<GameScreen>
       return;
     }
 
-    final inputService = EngineInputService();
+    final inputService = EngineInputService(
+      configPath: ConfigStore.globalConfigPath,
+    );
     try {
       await inputService.applyGlobalMapping();
     } catch (error) {
@@ -108,6 +111,14 @@ class _GameScreenState extends State<GameScreen>
     }
     await inputService.stop();
     if (!mounted) return;
+    if (ConfigStore.isGameEnabled(widget.game.titleId)) {
+      final synced = await ConfigStore.syncGameInputFromGlobal(widget.game.titleId);
+      if (!mounted) return;
+      if (!synced) {
+        _fail('手柄自动映射同步到独立配置失败');
+        return;
+      }
+    }
 
     setState(() {
       _starting = true;

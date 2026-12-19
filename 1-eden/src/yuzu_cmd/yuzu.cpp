@@ -315,8 +315,24 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     Common::Log::SetColorConsoleBackendEnabled(!input_service);
     Common::Log::Start();
 
+    for (int i = 1; i + 1 < argc; ++i) {
+        if (std::strcmp(argv[i], "--export-default-config") == 0) {
+            SdlConfig config{std::optional<std::string>{argv[i + 1]}};
+            config.SaveAllValues();
+            return SDL_APP_SUCCESS;
+        }
+    }
+
     if (input_service) {
-        SdlConfig config{std::nullopt};
+        std::optional<std::string> input_config_path;
+        for (int i = 1; i + 1 < argc; ++i) {
+            if ((std::strcmp(argv[i], "-c") == 0 ||
+                 std::strcmp(argv[i], "--config") == 0) &&
+                argv[i + 1][0] != '\0') {
+                input_config_path = argv[i + 1];
+            }
+        }
+        SdlConfig config{input_config_path};
         return RunEngineInputService(state->system, state->input_subsystem, config);
     }
 

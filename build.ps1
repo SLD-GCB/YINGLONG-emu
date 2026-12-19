@@ -301,6 +301,10 @@ if (Test-Path $engineUserBackup) {
     }
     Write-Step 'sanitize packaged engine config'
     Reset-PackagedEngineConfig -ConfigPath (Join-Path $engineUserDest 'config\sdl2-config.ini')
+    $defaultTemplate = Join-Path $engineUserDest 'config\sdl2-default.ini'
+    if (Test-Path -LiteralPath $defaultTemplate) {
+        Remove-Item -LiteralPath $defaultTemplate -Force
+    }
 }
 Remove-Item -LiteralPath $restoreState -Force
 

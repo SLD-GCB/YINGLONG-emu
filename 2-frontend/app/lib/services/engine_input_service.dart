@@ -9,7 +9,12 @@ import '../ffi/eden_ffi.dart';
 /// 所有设备枚举、捕获、映射、配置写入都由引擎完成；前端只发送命令并展示
 /// 引擎返回的状态。
 class EngineInputService {
+  EngineInputService({this.configPath});
+
   static const String _prefix = '@@YINGLONG_INPUT@@';
+
+  /// The config this helper reads and writes. Null keeps the engine default.
+  final String? configPath;
 
   Process? _process;
   StreamSubscription<String>? _stdoutSubscription;
@@ -28,9 +33,13 @@ class EngineInputService {
     if (engine.isEmpty || !File(engine).existsSync()) {
       throw StateError('找不到引擎：$engine');
     }
+    final arguments = <String>['--input-service'];
+    if (configPath != null && configPath!.isNotEmpty) {
+      arguments.addAll(['-c', configPath!]);
+    }
     final process = await Process.start(
       engine,
-      const ['--input-service'],
+      arguments,
       workingDirectory: File(engine).parent.path,
     );
     _process = process;

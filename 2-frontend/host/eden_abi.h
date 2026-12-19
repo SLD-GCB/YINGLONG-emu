@@ -77,6 +77,10 @@ EDEN_API char* eden_game_meta(const char* path);
 EDEN_API int32_t eden_import_keys(const char* path);
 EDEN_API int32_t eden_import_firmware(const char* path);
 
+// JSON: {"firmware":"20.5.0","keygen":22,"keygen_hex":"16"}
+// Empty firmware / keygen -1 means not installed.
+EDEN_API char* eden_version_info(void);
+
 // JSON: {"devices":[{"index","name","type"}]}
 EDEN_API char* eden_list_vulkan_devices(void);
 

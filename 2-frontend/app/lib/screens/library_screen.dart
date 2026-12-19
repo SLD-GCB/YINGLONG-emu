@@ -29,6 +29,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool _busy = false;
   String _status = '';
   String _query = '';
+  Map<String, dynamic>? _versions;
+  bool _versionsLoaded = false;
 
   @override
   void initState() {
@@ -38,6 +40,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     };
     _store.loadDirectories();
     _refresh();
+    _loadVersions();
   }
 
   List<GameEntry> get _games {
@@ -93,9 +96,97 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ? '已导入 $result 个文件'
           : 'Import failed: ${reason.isEmpty ? 'unknown error' : reason}'),
     ));
-    if (result > 0 && keys) {
-      _refresh();
+    if (result > 0) {
+      _loadVersions();
+      if (keys) {
+        _refresh();
+      }
     }
+  }
+
+  Future<void> _loadVersions() async {
+    Map<String, dynamic>? info;
+    await Future<void>.delayed(Duration.zero);
+    if (EdenFfi.instance.ensureLoaded()) {
+      info = EdenFfi.instance.versionInfo();
+    }
+    if (!mounted) return;
+    setState(() {
+      _versions = info;
+      _versionsLoaded = true;
+    });
+  }
+
+  String get _versionLabel {
+    if (!_versionsLoaded) {
+      return '固件/Key 读取中…';
+    }
+    final info = _versions;
+    if (info == null) {
+      return '固件/Key 未检测';
+    }
+    final firmware = (info['firmware'] as String? ?? '').trim();
+    final keyHex = (info['keygen_hex'] as String? ?? '').trim();
+    final firmwareText = firmware.isEmpty ? '固件未安装' : '固件 $firmware';
+    final keyText = keyHex.isEmpty ? 'Key未检测' : 'KeyGen 0x$keyHex';
+    return '$firmwareText · $keyText';
+  }
+
+  Future<void> _showVersions() async {
+    await _loadVersions();
+    if (!mounted) return;
+    final info = _versions;
+    final firmware = (info?['firmware'] as String? ?? '').trim();
+    final keyHex = (info?['keygen_hex'] as String? ?? '').trim();
+    final keygen = info?['keygen'];
+    final firmwareText = info == null
+        ? '未检测'
+        : (firmware.isEmpty ? '未安装' : firmware);
+    final keyText = keyHex.isEmpty
+        ? '未检测'
+        : 'KeyGen 0x$keyHex${keygen is int && keygen >= 0 ? ' ($keygen)' : ''}';
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('固件与 Key 版本'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _versionRow('固件版本', firmwareText),
+            const SizedBox(height: 8),
+            _versionRow('Key版本', keyText),
+            const SizedBox(height: 12),
+            const Text(
+              'Key版本取 prod.keys 中最高的 master_key 代号。',
+              style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _versionRow(String label, String value) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 80,
+          child: Text(
+            label,
+            style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+          ),
+        ),
+        Expanded(child: Text(value, style: const TextStyle(fontSize: 13))),
+      ],
+    );
   }
 
   Future<void> _refresh({bool force = false}) async {
@@ -227,6 +318,31 @@ class _LibraryScreenState extends State<LibraryScreen> {
             tooltip: '导入固件',
             onPressed: () => _import(keys: false),
             icon: const Icon(Icons.system_update_alt),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: Tooltip(
+              message: '点击查看固件与 Key 版本',
+              child: TextButton.icon(
+                onPressed: _showVersions,
+                icon: const Icon(Icons.info_outline, size: 16),
+                label: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 240),
+                  child: Text(
+                    _versionLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+                style: TextButton.styleFrom(
+                  foregroundColor: AppTheme.textPrimary,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: const Size(0, 36),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+            ),
           ),
           IconButton(
             tooltip: '刷新游戏库',

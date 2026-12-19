@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../ffi/eden_ffi.dart';
@@ -26,7 +28,6 @@ const _commonKeys = <String>{
   'cpu_accuracy',
 };
 const _hiddenSections = <String>{'Debug', 'Dumping', 'Screenshot', 'Web Service', 'Applet'};
-const _perGameKeys = <String>{'use_vsync', 'resolution_setup', 'anti_aliasing', 'speed_limit'};
 const _deviceKeys = {
   'input_device',
   'output_device',
@@ -35,11 +36,11 @@ const _deviceKeys = {
   'touch_device',
 };
 
-/// 设置页：读取引擎的 `sdl2-config.ini`，编辑后点「保存设置」写回。
+/// 设置页：全局配置或游戏独立配置的完整设置页。
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, this.titleId});
 
-  /// 非空时表示"每游戏配置"（当前复用全局配置）。
+  /// 非空时表示游戏设置页；页内“独立配置”开关控制使用独立配置或全局配置。
   final String? titleId;
 
   @override
@@ -47,7 +48,9 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  final ConfigStore _store = ConfigStore.instance;
+  late ConfigStore _store;
+  bool _perGameEnabled = false;
+  bool _toggling = false;
   String _query = '';
   bool _dirty = false;
   bool _advanced = false;
@@ -56,6 +59,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    final titleId = widget.titleId;
+    if (titleId != null && titleId.isNotEmpty) {
+      _perGameEnabled = ConfigStore.isGameEnabled(titleId);
+      _store = _perGameEnabled
+          ? ConfigStore.forFile(ConfigStore.gameConfigPath(titleId))
+          : ConfigStore.instance;
+    } else {
+      _store = ConfigStore.instance;
+    }
     _store.load();
     _loadDevices();
   }
@@ -166,13 +178,86 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Future<void> _save() async {
+  Future<bool> _persist({bool announce = true}) async {
     final ok = await _store.save();
-    if (!mounted) return;
-    setState(() => _dirty = false);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(ok ? '设置已保存（下次启动游戏生效）' : (_store.error ?? '保存失败'))),
-    );
+    if (!mounted) return ok;
+    if (ok) {
+      setState(() => _dirty = false);
+    }
+    if (announce) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(ok ? '设置已保存（下次启动游戏生效）' : (_store.error ?? '保存失败'))),
+      );
+    }
+    return ok;
+  }
+
+  Future<void> _save() async {
+    await _persist();
+  }
+
+  Future<void> _togglePerGame(bool enable) async {
+    final titleId = widget.titleId;
+    if (titleId == null || titleId.isEmpty || _toggling) return;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _toggling = true);
+    try {
+      if (_dirty) {
+        final saved = await _persist(announce: false);
+        if (!saved) {
+          messenger.showSnackBar(
+            SnackBar(content: Text(_store.error ?? '保存失败，无法切换独立配置')),
+          );
+          return;
+        }
+      }
+
+      if (enable) {
+        final gamePath = ConfigStore.gameConfigPath(titleId);
+        if (gamePath.isEmpty) {
+          messenger.showSnackBar(const SnackBar(content: Text('无法确定独立配置路径')));
+          return;
+        }
+        final gameStore = ConfigStore.forFile(gamePath);
+        if (File(gamePath).existsSync()) {
+          gameStore.load();
+        } else {
+          gameStore.copySectionsFrom(_store);
+        }
+        if (!await gameStore.save()) {
+          messenger.showSnackBar(
+            SnackBar(content: Text(gameStore.error ?? '创建独立配置失败')),
+          );
+          return;
+        }
+
+        final marker = File(ConfigStore.gameEnabledMarkerPath(titleId));
+        marker.parent.createSync(recursive: true);
+        marker.writeAsStringSync('');
+        if (!mounted) return;
+        setState(() {
+          _store = gameStore;
+          _perGameEnabled = true;
+          _dirty = false;
+        });
+        messenger.showSnackBar(const SnackBar(content: Text('已启用本游戏独立配置')));
+      } else {
+        final marker = File(ConfigStore.gameEnabledMarkerPath(titleId));
+        if (marker.existsSync()) marker.deleteSync();
+        ConfigStore.instance.load();
+        if (!mounted) return;
+        setState(() {
+          _store = ConfigStore.instance;
+          _perGameEnabled = false;
+          _dirty = false;
+        });
+        messenger.showSnackBar(const SnackBar(content: Text('已关闭独立配置，使用全局设置')));
+      }
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('切换独立配置失败：$e')));
+    } finally {
+      if (mounted) setState(() => _toggling = false);
+    }
   }
 
   void _reload() {
@@ -184,7 +269,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isPerGame = widget.titleId != null;
+    final isPerGame = widget.titleId?.isNotEmpty == true;
     final sections = <ConfigSection>[];
     for (final section in _store.sections) {
       if (_hiddenSections.contains(section.name)) continue;
@@ -192,9 +277,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       for (final item in section.items) {
         // `key\default` are engine markers, not user-editable settings.
         if (item.key.contains('\\')) continue;
-        if (isPerGame) {
-          if (!_perGameKeys.contains(item.key)) continue;
-        } else if (!_advanced) {
+        if (!_advanced) {
           if (!_commonKeys.contains(item.key)) continue;
           if (item.key == 'vulkan_device' && _devices.isNotEmpty) continue;
         }
@@ -263,6 +346,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
         ),
+        if (isPerGame)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+            child: Row(
+              children: [
+                Icon(Icons.tune, size: 16, color: AppTheme.accent),
+                const SizedBox(width: 6),
+                const Text('独立配置', style: TextStyle(fontSize: 13)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _perGameEnabled
+                        ? '开：仅此游戏使用自己的设置'
+                        : '关：使用全局设置（在此修改会保存到全局）',
+                    style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                  ),
+                ),
+                Switch(
+                  value: _perGameEnabled,
+                  onChanged: _toggling ? null : _togglePerGame,
+                ),
+              ],
+            ),
+          ),
         if (_store.error != null)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -276,8 +383,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           child: ListView(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             children: [
-              if (!isPerGame) _settingsControls(),
-              if (!isPerGame && _devices.isNotEmpty) _gpuCard(),
+              _settingsControls(),
+              if (_devices.isNotEmpty) _gpuCard(),
               for (final section in sections)
                 Card(
                   margin: const EdgeInsets.only(bottom: 10),

@@ -25,8 +25,8 @@ void EmulatedConsole::ReloadFromSettings() {
 void EmulatedConsole::SetTouchParams() {
     std::size_t index = 0;
 
-    // We can't use mouse as touch if native mouse is enabled
-    if (!Settings::values.mouse_enabled) {
+    // Keep mouse out of controller input; only Handheld mode may use it as a touchscreen.
+    if (!Settings::values.mouse_enabled && !Settings::IsDockedMode()) {
         touch_params[index++] =
             Common::ParamPackage{"engine:mouse,axis_x:0,axis_y:1,button:0,port:2"};
     }

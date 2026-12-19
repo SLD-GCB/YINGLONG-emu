@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../ffi/eden_ffi.dart';
+import '../services/config_store.dart';
 import '../services/engine_input_service.dart';
 import '../theme/app_theme.dart';
 
@@ -46,7 +47,8 @@ class InputSettingsScreen extends StatefulWidget {
 }
 
 class _InputSettingsScreenState extends State<InputSettingsScreen> {
-  final EngineInputService _service = EngineInputService();
+  final EngineInputService _service =
+      EngineInputService(configPath: ConfigStore.globalConfigPath);
   InputStatus? _status;
   static const int _player = 0;
   bool _multiplayer = false;
